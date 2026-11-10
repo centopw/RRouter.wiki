@@ -1,0 +1,72 @@
+# Kubernetes
+
+Use [`deploy/k8s.yaml`](https://github.com/centopw/RRouter/blob/main/deploy/k8s.yaml) for a single-replica Deployment, PVC, Service,
+liveness/readiness probes and a restricted security context. For a chart with values and
+Ingress support use [Helm](Helm).
+
+## Apply
+
+```sh
+kubectl apply -f deploy/k8s.yaml
+kubectl rollout status deploy/rrouter
+kubectl logs deploy/rrouter | grep "Setup code"
+```
+
+Expose the Service through an Ingress. Do not publish the pod port directly.
+
+## Storage and replicas
+
+- The PVC is `ReadWriteOnce` and holds `rrouter.db`, `master.key` and `/ext` assets.
+- `replicas: 1` and `strategy: Recreate` are deliberate. SQLite is single-writer; scaling up
+  will corrupt or lock the database.
+- Back up the volume with the gateway running using `scripts/backup.sh` or `VACUUM INTO`.
+
+## Admin authentication
+
+The manifest leaves `RROUTER_ALLOW_REMOTE_ADMIN=false`, so the admin API is loopback-only and
+an Ingress cannot reach it. To administer the gateway through an Ingress, enable remote admin
+and close it with one of:
+
+- `RROUTER_ADMIN_TOKEN` from a Secret, sent as `Authorization: Bearer` or `x-admin-token`; or
+- an Ingress that authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP allowlist).
+
+Set `RROUTER_ALLOW_REMOTE_ADMIN=true` only after one of those controls is in place.
+
+The dashboard prompts for the admin token and keeps it in the tab's sessionStorage. Never
+expose `/api` publicly without one of these controls.
+
+## Master key
+
+Prefer a Secret for `RROUTER_MASTER_KEY` in real clusters:
+
+```yaml
+env:
+  - name: RROUTER_MASTER_KEY
+    valueFrom:
+      secretKeyRef:
+        name: rrouter-master-key
+        key: master-key
+```
+
+If unset, the key is generated at `/data/master.key`; back that file up with the database.
+
+## Probes and streaming
+
+- Liveness: `rrouter --healthcheck`.
+- Readiness: `rrouter --ready` (reads the store).
+- Set the Ingress read timeout for long SSE responses and disable proxy buffering.
+
+## Upgrade
+
+```sh
+kubectl set image deploy/rrouter rrouter=ghcr.io/centopw/rrouter:<version>
+kubectl rollout status deploy/rrouter
+```
+
+Back up first; migrations are forward-only. The gateway cannot replace its own pod image;
+the dashboard shows the exact `kubectl` command instead of a non-working button. See
+[Updates](Updates).
+
+
+---
+*Generated from [`docs/deploy/kubernetes.md`](https://github.com/centopw/RRouter/blob/main/docs/deploy/kubernetes.md) — edit it there, not in the wiki.*
